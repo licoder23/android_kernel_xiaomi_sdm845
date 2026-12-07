@@ -47,7 +47,7 @@ jobs:
             bc bison build-essential cpio curl flex git gnupg gperf \
             libelf-dev liblz4-tool libncurses-dev libssl-dev lzop \
             python-is-python3 python3 squashfs-tools zip zlib1g-dev \
-            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi binutils-aarch64-linux
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi binutils-aarch64-linux-gnu
 
       # Google clang r547379 — the toolchain the sdm845 4.9 kernel is built with upstream
       # (clang 14/Proton often works too, but this one is what working SDM845 builders use).
@@ -65,7 +65,8 @@ jobs:
           # setup.sh only wires drivers/Kconfig + drivers/Makefile and clones KernelSU;
           # it does not touch the defconfig, so CONFIG_KSU is added as a separate fragment.
           rm -rf KernelSU drivers/kernelsu
-          curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bashbash
+          curl -fLSs --retry 3 \
+            "https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/main/kernel/setup.sh" | bash
           printf 'CONFIG_KSU=y\n# CONFIG_KSU_DEBUG is not set\n' \
             > arch/arm64/configs/vendor/xiaomi/ksu.config
 
