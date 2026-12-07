@@ -63,13 +63,20 @@ jobs:
 
       - name: Refresh ReSukiSU
         run: |
-          # setup.sh only wires drivers/Kconfig + drivers/Makefile and clones KernelSU;
-          # it does not touch the defconfig, so CONFIG_KSU is added as a separate fragment.
           rm -rf KernelSU drivers/kernelsu
           curl -fLSs --retry 3 \
             "https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/main/kernel/setup.sh" | bash
-          printf 'CONFIG_KSU=y\n# CONFIG_KSU_DEBUG is not set\n' \
-            > arch/arm64/configs/vendor/xiaomi/ksu.config
+          cat <<'EOF' > arch/arm64/configs/vendor/xiaomi/ksu.config
+          CONFIG_DEBUG_KERNEL=y
+          CONFIG_KALLSYMS=y
+          CONFIG_KALLSYMS_ALL=y
+          CONFIG_KSU=y
+          # CONFIG_KSU_DEBUG is not set
+          CONFIG_KSU_MANUAL_HOOK=y
+          CONFIG_KSU_MANUAL_HOOK_AUTO_INPUT_HOOK=y
+          CONFIG_KSU_MANUAL_HOOK_AUTO_SETUID_HOOK=y
+          CONFIG_KSU_MANUAL_HOOK_AUTO_INITRC_HOOK=y
+          EOF
 
       - name: Verify
         run: |
