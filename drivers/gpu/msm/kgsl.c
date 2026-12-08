@@ -4465,7 +4465,7 @@ static unsigned long _get_svm_area(struct kgsl_process_private *private,
 		unsigned long len, unsigned long flags)
 {
 	uint64_t start, end;
-	unsigned long align = kgsl_get_align(&entry->memdesc);
+	uint64_t long align = kgsl_get_align(&entry->memdesc);
 	uint64_t align;
 	unsigned long result;
 	unsigned long addr;
