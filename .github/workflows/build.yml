@@ -77,7 +77,10 @@ jobs:
           rm -rf KernelSU drivers/kernelsu
           curl -fLSs --retry 3 \
             "https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/main/kernel/setup.sh" | bash
-
+          if [ "${{ inputs.enable_susfs }}" = "true" ]; then
+            git -C KernelSU fetch --unshallow || true
+            git -C KernelSU checkout d5e9e02
+            
           cat <<'EOF' > arch/arm64/configs/vendor/xiaomi/modk.config
           CONFIG_DEBUG_KERNEL=y
           CONFIG_KALLSYMS=y
@@ -147,18 +150,18 @@ jobs:
       - name: Add SuSFS
         if: inputs.enable_susfs
         run: |
-          curl -fLSs --retry 3 "https://raw.githubusercontent.com/LineageOS/android_kernel_xiaomi_sdm845/lineage-22.2/kernel/reboot.c" -o kernel/reboot.c
+          for f in kernel/reboot.c fs/exec.c fs/open.c fs/stat.c; do
+            curl -fLSs --retry 3 "https://raw.githubusercontent.com/LineageOS/android_kernel_xiaomi_sdm845/lineage-22.2/$f" -o "$f"
+          done
           git clone --depth=1 -b kernel-4.9-v2 https://github.com/wxx9248/susfs4ksu.git susfs4ksu
           cp susfs4ksu/kernel_patches/fs/susfs.c fs/
           cp susfs4ksu/kernel_patches/include/linux/susfs.h include/linux/
           cp susfs4ksu/kernel_patches/include/linux/susfs_def.h include/linux/
-          patch -p1 < susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.9.patch
-
+          patch -p1 < susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.9.patch      - name: Add NoMount
       - name: Add NoMount
         if: inputs.enable_nomount
         run: |
           curl -fLSs --retry 3 "https://raw.githubusercontent.com/maxsteeel/nomount/refs/heads/master/kernel/setup.sh" | bash -
-
       - name: Build
         run: |
           make O=out ARCH=arm64 CC=clang LD=ld.lld \
