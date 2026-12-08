@@ -2,6 +2,22 @@ name: Build Kernel
 
 on:
   workflow_dispatch:
+    inputs:
+      enable_susfs:
+        description: 'Enable SuSFS v2.3.0'
+        type: boolean
+        required: true
+        default: true
+      enable_nomount:
+        description: 'Enable NoMount'
+        type: boolean
+        required: true
+        default: false
+      enable_bbg:
+        description: 'Enable Baseband Guard'
+        type: boolean
+        required: true
+        default: true
 
 concurrency:
   group: dipper-kernel
@@ -12,7 +28,6 @@ jobs:
     name: Build Dipper Kernel
     runs-on: ubuntu-22.04
 
-    # LineageOS 4.9 kernel builds with clang + LLVM binutils; only "as" comes from GCC.
     env:
       ARCH: arm64
       SUBARCH: arm64
@@ -27,8 +42,6 @@ jobs:
       KBUILD_BUILD_HOST: github-actions
 
     steps:
-      # Repo must be a fork of LineageOS/android_kernel_xiaomi_sdm845
-      # (branch lineage-22.2 = LineageOS 22.2, the last one for dipper).
       - name: Checkout kernel source
         uses: actions/checkout@v6
         with:
@@ -48,10 +61,8 @@ jobs:
             bc bison build-essential cpio curl flex git gnupg gperf \
             libelf-dev liblz4-tool libncurses-dev libssl-dev lzop \
             python-is-python3 python3 squashfs-tools zip zlib1g-dev \
-            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi binutils-aarch64-linux-gnu gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi binutils-aarch64-linux-gnu gawk
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi binutils-aarch64-linux-gnu gawk
 
-      # Google clang r547379 — the toolchain the sdm845 4.9 kernel is built with upstream
-      # (clang 14/Proton often works too, but this one is what working SDM845 builders use).
       - name: Download Clang
         run: |
           mkdir -p $HOME/clang
@@ -61,28 +72,28 @@ jobs:
           echo "$HOME/clang/bin" >> "$GITHUB_PATH"
           "$HOME/clang/bin/clang" --version | head -n1
 
-      - name: Refresh ReSukiSU
+      - name: Refresh ReSukiSU & Config
         run: |
           rm -rf KernelSU drivers/kernelsu
           curl -fLSs --retry 3 \
             "https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/main/kernel/setup.sh" | bash
+
           cat <<'EOF' > arch/arm64/configs/vendor/xiaomi/modk.config
           CONFIG_DEBUG_KERNEL=y
           CONFIG_KALLSYMS=y
           CONFIG_KALLSYMS_ALL=y
           CONFIG_KSU=y
           # CONFIG_KSU_DEBUG is not set
-          CONFIG_KSU_MANUAL_HOOK=y
-          CONFIG_KSU_MANUAL_HOOK_AUTO_INPUT_HOOK=y
-          CONFIG_KSU_MANUAL_HOOK_AUTO_SETUID_HOOK=y
-          CONFIG_KSU_MANUAL_HOOK_AUTO_INITRC_HOOK=y
           CONFIG_CRYPTO_LZ4=y
           CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
           CONFIG_TCP_CONG_ADVANCED=y
           CONFIG_TCP_CONG_BBR=y
           CONFIG_DEFAULT_BBR=y
           CONFIG_NET_SCH_FQ=y
-          CONFIG_BBG=y
+          EOF
+
+          if [ "${{ inputs.enable_susfs }}" = "true" ]; then
+            cat <<'EOF' >> arch/arm64/configs/vendor/xiaomi/modk.config
           CONFIG_KSU_SUSFS=y
           CONFIG_KSU_SUSFS_SUS_PATH=y
           CONFIG_KSU_SUSFS_SUS_MOUNT=y
@@ -93,8 +104,23 @@ jobs:
           CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
           CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
           CONFIG_KSU_SUSFS_SUS_MAP=y
-          CONFIG_NOMOUNT=y
           EOF
+          else
+            cat <<'EOF' >> arch/arm64/configs/vendor/xiaomi/modk.config
+          CONFIG_KSU_MANUAL_HOOK=y
+          CONFIG_KSU_MANUAL_HOOK_AUTO_INPUT_HOOK=y
+          CONFIG_KSU_MANUAL_HOOK_AUTO_SETUID_HOOK=y
+          CONFIG_KSU_MANUAL_HOOK_AUTO_INITRC_HOOK=y
+          EOF
+          fi
+
+          if [ "${{ inputs.enable_bbg }}" = "true" ]; then
+            echo "CONFIG_BBG=y" >> arch/arm64/configs/vendor/xiaomi/modk.config
+          fi
+
+          if [ "${{ inputs.enable_nomount }}" = "true" ]; then
+            echo "CONFIG_NOMOUNT=y" >> arch/arm64/configs/vendor/xiaomi/modk.config
+          fi
 
       - name: Verify
         run: |
@@ -103,7 +129,6 @@ jobs:
             exit 1
           fi
 
-          # setup.sh symlinks KernelSU/kernel here, so -f is the real test
           if [ ! -e "drivers/kernelsu/Kconfig" ]; then
             echo "Error: drivers/kernelsu is missing or broken!"
             exit 1
@@ -111,28 +136,31 @@ jobs:
 
           grep -q "kernelsu" drivers/Makefile
           grep -q "drivers/kernelsu/Kconfig" drivers/Kconfig
-
           echo "All folders found"
 
       - name: Add Baseband Guard
+        if: inputs.enable_bbg
         run: |
           curl -fLSs --retry 3 "https://github.com/vc-teahouse/Baseband-guard/raw/main/setup.sh" | bash
           sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' security/Kconfig
 
       - name: Add SuSFS
+        if: inputs.enable_susfs
         run: |
+          curl -fLSs --retry 3 "https://raw.githubusercontent.com/LineageOS/android_kernel_xiaomi_sdm845/lineage-22.2/kernel/reboot.c" -o kernel/reboot.c
           git clone --depth=1 -b kernel-4.9-v2 https://github.com/wxx9248/susfs4ksu.git susfs4ksu
           cp susfs4ksu/kernel_patches/fs/susfs.c fs/
           cp susfs4ksu/kernel_patches/include/linux/susfs.h include/linux/
           cp susfs4ksu/kernel_patches/include/linux/susfs_def.h include/linux/
           patch -p1 < susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.9.patch
+
       - name: Add NoMount
+        if: inputs.enable_nomount
         run: |
           curl -fLSs --retry 3 "https://raw.githubusercontent.com/maxsteeel/nomount/refs/heads/master/kernel/setup.sh" | bash -
+
       - name: Build
         run: |
-          # Mi 8 = sdm845 platform defconfig (mi845) + device fragment (dipper) + KSU.
-          # Later files win, so ksu.config goes last to be sure it is applied.
           make O=out ARCH=arm64 CC=clang LD=ld.lld \
             vendor/xiaomi/mi845_defconfig \
             vendor/xiaomi/dipper.config \
@@ -151,15 +179,22 @@ jobs:
 
       - name: Pack AnyKernel3
         run: |
+          ZIP_NAME="Dipper-Kernel-${{ github.run_number }}"
+          if [ "${{ inputs.enable_susfs }}" = "true" ]; then ZIP_NAME="${ZIP_NAME}-susfs"; fi
+          if [ "${{ inputs.enable_nomount }}" = "true" ]; then ZIP_NAME="${ZIP_NAME}-nomount"; fi
+          if [ "${{ inputs.enable_bbg }}" = "true" ]; then ZIP_NAME="${ZIP_NAME}-bbg"; fi
+
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
           cp anykernel3_sh/anykernel.sh AnyKernel3/anykernel.sh
           cp out/arch/arm64/boot/Image.gz-dtb AnyKernel3/Image.gz-dtb
           cd AnyKernel3
-          zip -r9 ../Dipper-Kernel-${{ github.run_number }}.zip * -x .git README.md '*placeholder'
+          zip -r9 "../${ZIP_NAME}.zip" * -x .git README.md '*placeholder'
 
       - name: Upload Kernel Zip
         uses: actions/upload-artifact@v7
         with:
           name: Dipper-Kernel-${{ github.run_number }}
-          path: Dipper-Kernel-*.zip
+          path: |
+            Dipper-Kernel-*.zip
+            config-dipper.txt
           if-no-files-found: error
