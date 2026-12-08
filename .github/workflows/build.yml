@@ -76,54 +76,52 @@ jobs:
         run: |
           rm -rf KernelSU drivers/kernelsu
           curl -fLSs --retry 3 \
-            "https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/main/kernel/setup.sh" | bash
+            "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash
+
           if [ "${{ inputs.enable_susfs }}" = "true" ]; then
             git -C KernelSU fetch --unshallow || true
             git -C KernelSU checkout d5e9e02
-            
-          cat <<'EOF' > arch/arm64/configs/vendor/xiaomi/modk.config
-          CONFIG_DEBUG_KERNEL=y
-          CONFIG_KALLSYMS=y
-          CONFIG_KALLSYMS_ALL=y
-          CONFIG_KSU=y
-          # CONFIG_KSU_DEBUG is not set
-          CONFIG_CRYPTO_LZ4=y
-          CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
-          CONFIG_TCP_CONG_ADVANCED=y
-          CONFIG_TCP_CONG_BBR=y
-          CONFIG_DEFAULT_BBR=y
-          CONFIG_NET_SCH_FQ=y
-          EOF
-
-          if [ "${{ inputs.enable_susfs }}" = "true" ]; then
-            cat <<'EOF' >> arch/arm64/configs/vendor/xiaomi/modk.config
-          CONFIG_KSU_SUSFS=y
-          CONFIG_KSU_SUSFS_SUS_PATH=y
-          CONFIG_KSU_SUSFS_SUS_MOUNT=y
-          CONFIG_KSU_SUSFS_SUS_KSTAT=y
-          CONFIG_KSU_SUSFS_SPOOF_UNAME=y
-          CONFIG_KSU_SUSFS_ENABLE_LOG=y
-          CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
-          CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
-          CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
-          CONFIG_KSU_SUSFS_SUS_MAP=y
-          EOF
-          else
-            cat <<'EOF' >> arch/arm64/configs/vendor/xiaomi/modk.config
-          CONFIG_KSU_MANUAL_HOOK=y
-          CONFIG_KSU_MANUAL_HOOK_AUTO_INPUT_HOOK=y
-          CONFIG_KSU_MANUAL_HOOK_AUTO_SETUID_HOOK=y
-          CONFIG_KSU_MANUAL_HOOK_AUTO_INITRC_HOOK=y
-          EOF
           fi
 
-          if [ "${{ inputs.enable_bbg }}" = "true" ]; then
-            echo "CONFIG_BBG=y" >> arch/arm64/configs/vendor/xiaomi/modk.config
-          fi
+          {
+            echo "CONFIG_DEBUG_KERNEL=y"
+            echo "CONFIG_KALLSYMS=y"
+            echo "CONFIG_KALLSYMS_ALL=y"
+            echo "CONFIG_KSU=y"
+            echo "# CONFIG_KSU_DEBUG is not set"
+            echo "CONFIG_CRYPTO_LZ4=y"
+            echo "CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y"
+            echo "CONFIG_TCP_CONG_ADVANCED=y"
+            echo "CONFIG_TCP_CONG_BBR=y"
+            echo "CONFIG_DEFAULT_BBR=y"
+            echo "CONFIG_NET_SCH_FQ=y"
 
-          if [ "${{ inputs.enable_nomount }}" = "true" ]; then
-            echo "CONFIG_NOMOUNT=y" >> arch/arm64/configs/vendor/xiaomi/modk.config
-          fi
+            if [ "${{ inputs.enable_susfs }}" = "true" ]; then
+              echo "CONFIG_KSU_SUSFS=y"
+              echo "CONFIG_KSU_SUSFS_SUS_PATH=y"
+              echo "CONFIG_KSU_SUSFS_SUS_MOUNT=y"
+              echo "CONFIG_KSU_SUSFS_SUS_KSTAT=y"
+              echo "CONFIG_KSU_SUSFS_SPOOF_UNAME=y"
+              echo "CONFIG_KSU_SUSFS_ENABLE_LOG=y"
+              echo "CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y"
+              echo "CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y"
+              echo "CONFIG_KSU_SUSFS_OPEN_REDIRECT=y"
+              echo "CONFIG_KSU_SUSFS_SUS_MAP=y"
+            else
+              echo "CONFIG_KSU_MANUAL_HOOK=y"
+              echo "CONFIG_KSU_MANUAL_HOOK_AUTO_INPUT_HOOK=y"
+              echo "CONFIG_KSU_MANUAL_HOOK_AUTO_SETUID_HOOK=y"
+              echo "CONFIG_KSU_MANUAL_HOOK_AUTO_INITRC_HOOK=y"
+            fi
+
+            if [ "${{ inputs.enable_bbg }}" = "true" ]; then
+              echo "CONFIG_BBG=y"
+            fi
+
+            if [ "${{ inputs.enable_nomount }}" = "true" ]; then
+              echo "CONFIG_NOMOUNT=y"
+            fi
+          } > arch/arm64/configs/vendor/xiaomi/modk.config
 
       - name: Verify
         run: |
