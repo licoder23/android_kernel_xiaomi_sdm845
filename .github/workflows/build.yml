@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_mode:
-        description: 'Куда выгружать сборку'
+        description: 'Publish'
         type: choice
         required: true
         default: 'Actions Only'
@@ -13,17 +13,17 @@ on:
           - 'Pre-Release'
           - 'Release'
       enable_susfs:
-        description: 'Включить SuSFS v2.3.0 (скрытие рута)'
+        description: 'Enable SuSFS v2.3.0'
         type: boolean
         required: true
         default: true
       enable_nomount:
-        description: 'Включить NoMount (скрытие монтирования модулей)'
+        description: 'Enable NoMount'
         type: boolean
         required: true
         default: true
       enable_bbg:
-        description: 'Включить Baseband Guard (защита модема)'
+        description: 'Enable Baseband Guard'
         type: boolean
         required: true
         default: true
