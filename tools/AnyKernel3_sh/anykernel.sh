@@ -2,7 +2,7 @@
 ## osm0sis @ xda-developers
 
 properties() { '
-kernel.string=Xiaomi Mi 8 Series Kernel Mod For LineageOS 22+ Version -- Kernel MOD & Compile by Coconutat @ Github
+kernel.string=EndoKernel Mi 8 Kernel Mod For LineageOS 22+ Version -- Kernel MOD & Compile by licoder23 @ Github
 do.devicecheck=1
 do.modules=0
 do.systemless=1
