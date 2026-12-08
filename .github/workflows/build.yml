@@ -188,7 +188,7 @@ jobs:
           if [ "${{ inputs.enable_bbg }}" = "true" ]; then ZIP_NAME="${ZIP_NAME}-bbg"; fi
 
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
-          cp anykernel3_sh/anykernel.sh AnyKernel3/anykernel.sh
+          cp tools/AnyKernel3_sh/anykernel.sh AnyKernel3/anykernel.sh
           cp out/arch/arm64/boot/Image.gz-dtb AnyKernel3/Image.gz-dtb
           cd AnyKernel3
           zip -r9 "../${ZIP_NAME}.zip" * -x .git README.md '*placeholder'
