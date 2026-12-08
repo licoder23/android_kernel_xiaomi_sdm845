@@ -84,6 +84,13 @@ jobs:
         with:
           path: ~/clang
           key: clang-r547379
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-dipper-${{ github.run_number }}
+          restore-keys: |
+            ccache-dipper-
 
       - name: Download Clang
         if: steps.cache-clang.outputs.cache-hit != 'true'
@@ -218,8 +225,13 @@ jobs:
             exit 1
           }
 
-          make O=out ARCH=arm64 CC=clang LD=ld.lld KCFLAGS="-mtune=cortex-a55" -j"$(nproc)"
-
+          export CCACHE_DIR="$HOME/.ccache"
+          export CCACHE_COMPILERCHECK=content
+          export CCACHE_NOHASHDIR=true
+          ccache -M 2G
+          ccache -z
+          make O=out ARCH=arm64 CC="ccache clang" LD=ld.lld KCFLAGS="-mtune=cortex-a55" -j"$(nproc)"
+          ccache -s
           test -f out/arch/arm64/boot/Image.gz-dtb
           ls -l out/arch/arm64/boot/Image.gz out/arch/arm64/boot/Image.gz-dtb
           cp out/.config config-dipper.txt
