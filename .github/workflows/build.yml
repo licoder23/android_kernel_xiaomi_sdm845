@@ -132,6 +132,9 @@ jobs:
           echo "CONFIG_TCP_CONG_BBR=y" >> "$CFG"
           echo "CONFIG_DEFAULT_BBR=y" >> "$CFG"
           echo "CONFIG_NET_SCH_FQ=y" >> "$CFG"
+          echo "CONFIG_NETFILTER_XT_TARGET_HL=y" >> "$CFG"
+          echo "CONFIG_IP_NF_TARGET_TTL=y" >> "$CFG"
+          echo "CONFIG_IP6_NF_TARGET_HL=y" >> "$CFG"
 
           if [ "${{ inputs.susfs_mode }}" != "off" ]; then
             echo "CONFIG_KSU_SUSFS=y" >> "$CFG"
