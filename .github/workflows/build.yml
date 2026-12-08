@@ -3,18 +3,27 @@ name: Build Kernel
 on:
   workflow_dispatch:
     inputs:
+      publish_mode:
+        description: 'Куда выгружать сборку'
+        type: choice
+        required: true
+        default: 'Actions Only'
+        options:
+          - 'Actions Only'
+          - 'Pre-Release'
+          - 'Release'
       enable_susfs:
-        description: 'Enable SuSFS v2.3.0'
+        description: 'Включить SuSFS v2.3.0 (скрытие рута)'
         type: boolean
         required: true
         default: true
       enable_nomount:
-        description: 'Enable NoMount'
+        description: 'Включить NoMount (скрытие монтирования модулей)'
         type: boolean
         required: true
-        default: false
+        default: true
       enable_bbg:
-        description: 'Enable Baseband Guard'
+        description: 'Включить Baseband Guard (защита модема)'
         type: boolean
         required: true
         default: true
@@ -27,6 +36,8 @@ jobs:
   build:
     name: Build Dipper Kernel
     runs-on: ubuntu-22.04
+    permissions:
+      contents: write
 
     env:
       ARCH: arm64
@@ -38,8 +49,8 @@ jobs:
       CLANG_TRIPLE: aarch64-linux-gnu-
       CROSS_COMPILE: aarch64-linux-gnu-
       CROSS_COMPILE_ARM32: arm-linux-gnueabi-
-      KBUILD_BUILD_USER: builder
-      KBUILD_BUILD_HOST: github-actions
+      KBUILD_BUILD_USER: EndoBuilder
+      KBUILD_BUILD_HOST: licoder23
 
     steps:
       - name: Checkout kernel source
@@ -63,12 +74,23 @@ jobs:
             python-is-python3 python3 squashfs-tools zip zlib1g-dev \
             gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi binutils-aarch64-linux-gnu gawk
 
+      - name: Cache Clang
+        id: cache-clang
+        uses: actions/cache@v4
+        with:
+          path: ~/clang
+          key: clang-r547379
+
       - name: Download Clang
+        if: steps.cache-clang.outputs.cache-hit != 'true'
         run: |
           mkdir -p $HOME/clang
           curl -fLSs --retry 3 \
             "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android16-release/clang-r547379.tar.gz" \
             | tar -xz -C $HOME/clang
+
+      - name: Setup Clang PATH
+        run: |
           echo "$HOME/clang/bin" >> "$GITHUB_PATH"
           "$HOME/clang/bin/clang" --version | head -n1
 
@@ -156,25 +178,27 @@ jobs:
           cp susfs4ksu/kernel_patches/include/linux/susfs.h include/linux/
           cp susfs4ksu/kernel_patches/include/linux/susfs_def.h include/linux/
           patch -p1 < susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.9.patch
+
       - name: Add NoMount
         if: inputs.enable_nomount
         run: |
           curl -fLSs --retry 3 "https://raw.githubusercontent.com/maxsteeel/nomount/refs/heads/master/kernel/setup.sh" | bash -
+
       - name: Build
         run: |
+          sed -i 's/-Wdeclaration-after-statement/-Wno-declaration-after-statement/g' Makefile
+
           make O=out ARCH=arm64 CC=clang LD=ld.lld \
             vendor/xiaomi/mi845_defconfig \
             vendor/xiaomi/dipper.config \
             vendor/xiaomi/modk.config
-
-          sed -i 's/-Wdeclaration-after-statement/-Wno-declaration-after-statement/g' Makefile
 
           grep -q '^CONFIG_KSU=y' out/.config || {
             echo "Error: CONFIG_KSU was not applied to the config"
             exit 1
           }
 
-          make O=out ARCH=arm64 CC=clang LD=ld.lld -j"$(nproc)"
+          make O=out ARCH=arm64 CC=clang LD=ld.lld KCFLAGS="-mtune=cortex-a55" -j"$(nproc)"
 
           test -f out/arch/arm64/boot/Image.gz-dtb
           ls -l out/arch/arm64/boot/Image.gz out/arch/arm64/boot/Image.gz-dtb
@@ -188,7 +212,7 @@ jobs:
           if [ "${{ inputs.enable_bbg }}" = "true" ]; then ZIP_NAME="${ZIP_NAME}-bbg"; fi
 
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
-          cp tools/AnyKernel3_sh/anykernel.sh AnyKernel3/anykernel.sh
+          cp anykernel3_sh/anykernel.sh AnyKernel3/anykernel.sh
           cp out/arch/arm64/boot/Image.gz-dtb AnyKernel3/Image.gz-dtb
           cd AnyKernel3
           zip -r9 "../${ZIP_NAME}.zip" * -x .git README.md '*placeholder'
@@ -201,3 +225,14 @@ jobs:
             Dipper-Kernel-*.zip
             config-dipper.txt
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: inputs.publish_mode != 'Actions Only'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Dipper Kernel #${{ github.run_number }}
+          prerelease: ${{ inputs.publish_mode == 'Pre-Release' }}
+          files: |
+            Dipper-Kernel-*.zip
+            config-dipper.txt
