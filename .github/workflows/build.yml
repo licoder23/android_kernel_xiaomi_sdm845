@@ -12,11 +12,15 @@ on:
           - 'Actions Only'
           - 'Pre-Release'
           - 'Release'
-      enable_susfs:
-        description: 'Enable SuSFS v2.3.0'
-        type: boolean
+      susfs_mode:
+        description: 'Version SuSFS'
+        type: choice
         required: true
-        default: true
+        default: 'v2.4.0'
+        options:
+          - 'v2.4.0'
+          - 'v2.3.0'
+          - 'off'
       enable_nomount:
         description: 'Enable NoMount'
         type: boolean
@@ -100,7 +104,10 @@ jobs:
           curl -fLSs --retry 3 \
             "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash
 
-          if [ "${{ inputs.enable_susfs }}" = "true" ]; then
+          if [ "${{ inputs.susfs_mode }}" = "v2.4.0" ]; then
+            git -C KernelSU fetch --unshallow || true
+            git -C KernelSU checkout fad39fbe
+          elif [ "${{ inputs.susfs_mode }}" = "v2.3.0" ]; then
             git -C KernelSU fetch --unshallow || true
             git -C KernelSU checkout d5e9e02
           fi
@@ -118,7 +125,7 @@ jobs:
             echo "CONFIG_DEFAULT_BBR=y"
             echo "CONFIG_NET_SCH_FQ=y"
 
-            if [ "${{ inputs.enable_susfs }}" = "true" ]; then
+            if [ "${{ inputs.susfs_mode }}" != "off" ]; then
               echo "CONFIG_KSU_SUSFS=y"
               echo "CONFIG_KSU_SUSFS_SUS_PATH=y"
               echo "CONFIG_KSU_SUSFS_SUS_MOUNT=y"
@@ -135,6 +142,15 @@ jobs:
               echo "CONFIG_KSU_MANUAL_HOOK_AUTO_SETUID_HOOK=y"
               echo "CONFIG_KSU_MANUAL_HOOK_AUTO_INITRC_HOOK=y"
             fi
+
+            if [ "${{ inputs.enable_bbg }}" = "true" ]; then
+              echo "CONFIG_BBG=y"
+            fi
+
+            if [ "${{ inputs.enable_nomount }}" = "true" ]; then
+              echo "CONFIG_NOMOUNT=y"
+            fi
+          } > arch/arm64/configs/vendor/xiaomi/modk.config
 
             if [ "${{ inputs.enable_bbg }}" = "true" ]; then
               echo "CONFIG_BBG=y"
@@ -168,17 +184,23 @@ jobs:
           sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' security/Kconfig
 
       - name: Add SuSFS
-        if: inputs.enable_susfs
+        if: inputs.susfs_mode != 'off'
         run: |
           for f in kernel/reboot.c fs/exec.c fs/open.c fs/stat.c; do
             curl -fLSs --retry 3 "https://raw.githubusercontent.com/LineageOS/android_kernel_xiaomi_sdm845/lineage-22.2/$f" -o "$f"
           done
-          git clone --depth=1 -b kernel-4.9-v2 https://github.com/wxx9248/susfs4ksu.git susfs4ksu
-          cp susfs4ksu/kernel_patches/fs/susfs.c fs/
-          cp susfs4ksu/kernel_patches/include/linux/susfs.h include/linux/
-          cp susfs4ksu/kernel_patches/include/linux/susfs_def.h include/linux/
-          patch -p1 < susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.9.patch
 
+          if [ "${{ inputs.susfs_mode }}" = "v2.4.0" ]; then
+            curl -fLSs --retry 3 "https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/refs/heads/mainline/Patches/Patch/susfs_patch_to_4.9.patch" -o susfs.patch
+            patch -p1 < susfs.patch
+            curl -fLSs --retry 3 "https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/refs/heads/mainline/Patches/susfs_inline_hook_patches.sh" | bash
+          else
+            git clone --depth=1 -b kernel-4.9-v2 https://github.com/wxx9248/susfs4ksu.git susfs4ksu
+            cp susfs4ksu/kernel_patches/fs/susfs.c fs/
+            cp susfs4ksu/kernel_patches/include/linux/susfs.h include/linux/
+            cp susfs4ksu/kernel_patches/include/linux/susfs_def.h include/linux/
+            patch -p1 < susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.9.patch
+          fi
       - name: Add NoMount
         if: inputs.enable_nomount
         run: |
@@ -207,12 +229,12 @@ jobs:
       - name: Pack AnyKernel3
         run: |
           ZIP_NAME="Dipper-Kernel-${{ github.run_number }}"
-          if [ "${{ inputs.enable_susfs }}" = "true" ]; then ZIP_NAME="${ZIP_NAME}-susfs"; fi
+          if [ "${{ inputs.susfs_mode }}" != "off" ]; then ZIP_NAME="${ZIP_NAME}-susfs-${{ inputs.susfs_mode }}"; fi
           if [ "${{ inputs.enable_nomount }}" = "true" ]; then ZIP_NAME="${ZIP_NAME}-nomount"; fi
           if [ "${{ inputs.enable_bbg }}" = "true" ]; then ZIP_NAME="${ZIP_NAME}-bbg"; fi
 
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
-          cp anykernel3_sh/anykernel.sh AnyKernel3/anykernel.sh
+          cp tools/AnyKernel3_sh/anykernel.sh AnyKernel3/anykernel.sh
           cp out/arch/arm64/boot/Image.gz-dtb AnyKernel3/Image.gz-dtb
           cd AnyKernel3
           zip -r9 "../${ZIP_NAME}.zip" * -x .git README.md '*placeholder'
