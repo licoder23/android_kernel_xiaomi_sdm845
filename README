@@ -9,3 +9,5 @@ What we do:
 - lz4 zram compression
 - bbr
 - TTL Modifiy
+- fix some KGSL exploit
+- fix Ghostlock
