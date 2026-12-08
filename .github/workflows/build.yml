@@ -116,13 +116,17 @@ jobs:
           ls -l out/arch/arm64/boot/Image.gz out/arch/arm64/boot/Image.gz-dtb
           cp out/.config config-dipper.txt
 
-      - name: Upload Kernel Artifact
+      - name: Pack AnyKernel3
+        run: |
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
+          cp anykernel3_sh/anykernel.sh AnyKernel3/anykernel.sh
+          cp out/arch/arm64/boot/Image.gz-dtb AnyKernel3/Image.gz-dtb
+          cd AnyKernel3
+          zip -r9 ../Dipper-Kernel-${{ github.run_number }}.zip * -x .git README.md '*placeholder'
+
+      - name: Upload Kernel Zip
         uses: actions/upload-artifact@v7
         with:
-          name: Image-dtb-dipper
-          path: |
-            out/arch/arm64/boot/Image.gz-dtb
-            out/arch/arm64/boot/Image.gz
-            out/arch/arm64/boot/dts/qcom/dipper-*.dtb
-            config-dipper.txt
+          name: Dipper-Kernel-${{ github.run_number }}
+          path: Dipper-Kernel-*.zip
           if-no-files-found: error
