@@ -108,6 +108,14 @@ jobs:
           curl -fLSs --retry 3 "https://github.com/vc-teahouse/Baseband-guard/raw/main/setup.sh" | bash
           sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' security/Kconfig
 
+      - name: Add SuSFS
+        run: |
+          git clone --depth=1 -b kernel-4.9-v2 https://github.com/wxx9248/susfs4ksu.git susfs4ksu
+          cp susfs4ksu/kernel_patches/fs/susfs.c fs/
+          cp susfs4ksu/kernel_patches/include/linux/susfs.h include/linux/
+          cp susfs4ksu/kernel_patches/include/linux/susfs_def.h include/linux/
+          patch -p1 < susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.9.patch
+       
       - name: Build
         run: |
           # Mi 8 = sdm845 platform defconfig (mi845) + device fragment (dipper) + KSU.
