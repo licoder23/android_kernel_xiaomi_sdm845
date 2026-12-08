@@ -106,7 +106,7 @@ jobs:
 
           if [ "${{ inputs.susfs_mode }}" = "v2.4.0" ]; then
             git -C KernelSU fetch --unshallow || true
-            git -C KernelSU checkout fad39fbe
+            git -C KernelSU checkout 6a9851e0
           elif [ "${{ inputs.susfs_mode }}" = "v2.3.0" ]; then
             git -C KernelSU fetch --unshallow || true
             git -C KernelSU checkout d5e9e02
