@@ -125,7 +125,9 @@ jobs:
           cp susfs4ksu/kernel_patches/include/linux/susfs.h include/linux/
           cp susfs4ksu/kernel_patches/include/linux/susfs_def.h include/linux/
           patch -p1 < susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.9.patch
-       
+      - name: Add NoMount
+        run: |
+          curl -fLSs --retry 3 "https://raw.githubusercontent.com/maxsteeel/nomount/refs/heads/master/kernel/setup.sh" | bash -
       - name: Build
         run: |
           # Mi 8 = sdm845 platform defconfig (mi845) + device fragment (dipper) + KSU.
