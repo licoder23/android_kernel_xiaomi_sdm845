@@ -1,2 +1,10 @@
-# Test
-Mi 8 Dipper Lineage Os kernel with BakaSu
+# EndoKernel
+- Lineage Os 22 kernel fork for daily usage
+What we do:
+- NoMount
+- BakaSu
+- SusFS
+- Baseband Guard
+- Swappines up to 200
+- lz4 zram compression
+- bbr
