@@ -1103,8 +1103,6 @@ static void remove_waiter(struct rt_mutex *lock,
 	struct rt_mutex *next_lock;
 
 	lockdep_assert_held(&lock->wait_lock);
-	if (!waiter_task)
-		return;
 		
 	raw_spin_lock(&waiter_task->pi_lock);
 	rt_mutex_dequeue(lock, waiter);
