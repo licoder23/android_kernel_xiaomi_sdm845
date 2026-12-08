@@ -166,6 +166,8 @@ jobs:
             vendor/xiaomi/dipper.config \
             vendor/xiaomi/modk.config
 
+          sed -i 's/-Wdeclaration-after-statement/-Wno-declaration-after-statement/g' Makefile
+
           grep -q '^CONFIG_KSU=y' out/.config || {
             echo "Error: CONFIG_KSU was not applied to the config"
             exit 1
