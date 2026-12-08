@@ -182,8 +182,16 @@ jobs:
 
           if [ "${{ inputs.susfs_mode }}" = "v2.4.0" ]; then
             curl -fLSs --retry 3 "https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/refs/heads/mainline/Patches/Patch/susfs_patch_to_4.9.patch" -o susfs.patch
-            patch -p1 < susfs.patch
+            patch -p1 < susfs.patch || true
+            if find . -name '*.rej' ! -path './fs/proc/task_mmu.c.rej' ! -path './fs/stat.c.rej' | grep -q .; then
+              echo "Unexpected patch rejects:"
+              find . -name '*.rej'
+              exit 1
+            fi
+            rm -f fs/proc/task_mmu.c.rej fs/stat.c.rej fs/proc/task_mmu.c.orig fs/stat.c.orig
             curl -fLSs --retry 3 "https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/refs/heads/mainline/Patches/susfs_inline_hook_patches.sh" | bash
+            curl -fLSs --retry 3 "https://raw.githubusercontent.com/Coconutat/android_kernel_xiaomi_sdm845_lineageos_Exp/93a9011a6a3700d1533e6769aa2586f69e9af13e/fs/proc/task_mmu.c" -o fs/proc/task_mmu.c
+            curl -fLSs --retry 3 "https://raw.githubusercontent.com/Coconutat/android_kernel_xiaomi_sdm845_lineageos_Exp/93a9011a6a3700d1533e6769aa2586f69e9af13e/fs/stat.c" -o fs/stat.c
           else
             git clone --depth=1 -b kernel-4.9-v2 https://github.com/wxx9248/susfs4ksu.git susfs4ksu
             cp susfs4ksu/kernel_patches/fs/susfs.c fs/
