@@ -66,7 +66,7 @@ jobs:
           rm -rf KernelSU drivers/kernelsu
           curl -fLSs --retry 3 \
             "https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/main/kernel/setup.sh" | bash
-          cat <<'EOF' > arch/arm64/configs/vendor/xiaomi/ksu.config
+          cat <<'EOF' > arch/arm64/configs/vendor/xiaomi/modk.config
           CONFIG_DEBUG_KERNEL=y
           CONFIG_KALLSYMS=y
           CONFIG_KALLSYMS_ALL=y
@@ -76,6 +76,12 @@ jobs:
           CONFIG_KSU_MANUAL_HOOK_AUTO_INPUT_HOOK=y
           CONFIG_KSU_MANUAL_HOOK_AUTO_SETUID_HOOK=y
           CONFIG_KSU_MANUAL_HOOK_AUTO_INITRC_HOOK=y
+          CONFIG_CRYPTO_LZ4=y
+          CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
+          CONFIG_TCP_CONG_ADVANCED=y
+          CONFIG_TCP_CONG_BBR=y
+          CONFIG_DEFAULT_BBR=y
+          CONFIG_NET_SCH_FQ=y
           EOF
 
       - name: Verify
@@ -103,7 +109,7 @@ jobs:
           make O=out ARCH=arm64 CC=clang LD=ld.lld \
             vendor/xiaomi/mi845_defconfig \
             vendor/xiaomi/dipper.config \
-            vendor/xiaomi/ksu.config
+            vendor/xiaomi/modk.config
 
           grep -q '^CONFIG_KSU=y' out/.config || {
             echo "Error: CONFIG_KSU was not applied to the config"
