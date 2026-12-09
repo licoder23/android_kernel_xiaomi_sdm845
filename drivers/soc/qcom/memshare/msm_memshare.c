@@ -1032,8 +1032,8 @@ static int memshare_child_probe(struct platform_device *pdev)
 			pr_err("memshare: %s, Unable to allocate memory for guaranteed clients, rc: %d\n",
 							__func__, rc);
 			return rc;
-			memblock[num_clients].size = size;
 		}
+		memblock[num_clients].size = size;
 		memblock[num_clients].allotted = 1;
 		shared_hyp_mapping(num_clients);
 	}
