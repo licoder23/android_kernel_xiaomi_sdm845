@@ -11,3 +11,5 @@ What we do:
 - TTL Modifiy
 - fix some KGSL exploit
 - fix Ghostlock
+- qcacld, qcacmn fix
+- net race fix
