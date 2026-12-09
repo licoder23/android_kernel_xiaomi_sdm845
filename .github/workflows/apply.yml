@@ -1,0 +1,155 @@
+name: Apply cve_temp fixes
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_branch:
+        description: 'Branch to patch'
+        type: string
+        required: true
+        default: 'cve_temp'
+      patch_path:
+        description: 'Patch file inside the repo'
+        type: string
+        required: true
+        default: '.github/patch/fix.patch'
+      build_check:
+        description: 'Compile touched objects with the build.yml clang toolchain (needs DECNET=y for dn_route.o)'
+        type: boolean
+        required: true
+        default: true
+      push_after_apply:
+        description: 'Commit and push the patch back to target_branch (only after a green build_check)'
+        type: boolean
+        required: true
+        default: true
+
+concurrency:
+  group: apply-cve-temp-fixes-${{ inputs.target_branch }}
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    name: Apply fixes${{ inputs.build_check && ' + compile check' || '' }}
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+
+    env:
+      ARCH: arm64
+      SUBARCH: arm64
+      CC: clang
+      LD: ld.lld
+      LLVM: "1"
+      LLVM_IAS: "1"
+      CLANG_TRIPLE: aarch64-linux-gnu-
+      CROSS_COMPILE: aarch64-linux-gnu-
+      CROSS_COMPILE_ARM32: arm-linux-gnueabi-
+      KBUILD_BUILD_USER: EndoBuilder
+      KBUILD_BUILD_HOST: licoder23
+
+    steps:
+      - name: Checkout target branch
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.target_branch }}
+          fetch-depth: 1
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Apply patch (idempotent)
+        id: apply
+        run: |
+          PATCH_FILE="${{ inputs.patch_path }}"
+          test -f "$PATCH_FILE" || { echo "Patch not found: $PATCH_FILE"; exit 1; }
+          if git apply --check "$PATCH_FILE"; then
+            git apply --verbose "$PATCH_FILE"
+            echo "Applied $PATCH_FILE"
+            echo "applied=true" >> "$GITHUB_OUTPUT"
+          elif git apply --reverse --check "$PATCH_FILE"; then
+            echo "Patch already applied, nothing to do"
+            echo "applied=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Patch does not apply cleanly and is not already applied"
+            git diff --stat || true
+            exit 1
+          fi
+          git diff > applied-fixes.patch
+          git diff --stat
+
+      - name: Install build dependencies
+        if: inputs.build_check
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison build-essential cpio curl flex git gnupg gperf \
+            libelf-dev liblz4-tool libncurses-dev libssl-dev lzop \
+            python-is-python3 python3 zlib1g-dev \
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi binutils-aarch64-linux-gnu gawk
+
+      - name: Cache Clang
+        if: inputs.build_check
+        id: cache-clang
+        uses: actions/cache@v4
+        with:
+          path: ~/clang
+          key: clang-r547379
+
+      - name: Download Clang
+        if: inputs.build_check && steps.cache-clang.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p $HOME/clang
+          curl -fLSs --retry 3 \
+            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android16-release/clang-r547379.tar.gz" \
+            | tar -xz -C $HOME/clang
+
+      - name: Setup Clang PATH
+        if: inputs.build_check
+        run: |
+          echo "$HOME/clang/bin" >> "$GITHUB_PATH"
+          "$HOME/clang/bin/clang" --version | head -n1
+
+      - name: Compile touched objects
+        if: inputs.build_check
+        run: |
+          sed -i 's/-Wdeclaration-after-statement/-Wno-declaration-after-statement/g' Makefile
+
+          make O=out ARCH=arm64 CC=clang LD=ld.lld \
+            vendor/xiaomi/mi845_defconfig \
+            vendor/xiaomi/dipper.config
+
+          # dn_route.o is only built with DECNET=y, enable it just for this check
+          ./scripts/config --file out/.config -e DECNET
+          make O=out ARCH=arm64 CC=clang LD=ld.lld olddefconfig
+
+          make O=out ARCH=arm64 CC=clang LD=ld.lld -j"$(nproc)" \
+            drivers/char/adsprpc.o \
+            drivers/soc/qcom/memshare/msm_memshare.o \
+            drivers/staging/qca-wifi-host-cmn/umac/scan/dispatcher/src/wlan_scan_utils_api.o \
+            net/decnet/dn_route.o \
+            techpack/audio/asoc/msm-pcm-host-voice-v2.o \
+            techpack/audio/asoc/msm-pcm-voip-v2.o \
+            techpack/audio/dsp/q6lsm.o \
+            techpack/audio/dsp/q6voice.o
+
+      - name: Commit and push
+        if: inputs.push_after_apply && steps.apply.outputs.applied == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -u
+          git commit -m "fix: complete cve_temp backports" \
+            -m "decnet: convert dn_dst_negative_advice to the new (sk, dst) signature via sk_dst_reset" \
+            -m "memshare: move memblock.size assignment out of the dead error branch (LineageOS OnePlus layout)" \
+            -m "q6voice: check NULL and buffer size before reading cvs_voc_pkt[2]" \
+            -m "hpcm: return buf_node to free_queue and unlock dsp_lock on playback overflow" \
+            -m "adsprpc: port dma_handle_refs for dma handles, guard refs underflow, unwind handles on get_args error" \
+            -m "wlan scan: explicit esp_len == 0 guard in util_scan_update_esp_data"
+          git push origin "HEAD:${{ inputs.target_branch }}"
+
+      - name: Upload applied patch
+        if: steps.apply.outputs.applied == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cve-temp-fixes-applied
+          path: applied-fixes.patch
+          if-no-files-found: ignore
