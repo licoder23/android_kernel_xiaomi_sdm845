@@ -45,6 +45,7 @@ struct mem_blocks {
 	uint32_t client_request;
 	/* Size required for client */
 	uint32_t size;
+	uint32_t init_size;
 	/*
 	 * start address of the memory block reserved by server memory
 	 * subsystem to client
