@@ -13,3 +13,4 @@ What we do:
 - fix Ghostlock
 - qcacld, qcacmn fix
 - net race fix
+- memshare fix
