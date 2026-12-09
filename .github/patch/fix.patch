@@ -1,0 +1,193 @@
+diff --git a/drivers/char/adsprpc.c b/drivers/char/adsprpc.c
+index 2e26455af..f67838f64 100644
+--- a/drivers/char/adsprpc.c
++++ b/drivers/char/adsprpc.c
+@@ -364,6 +364,8 @@ struct fastrpc_mmap {
+ 	uintptr_t attr;
+ 	bool is_filemap; /* flag to indicate map used in process init */
+ 	unsigned int ctx_refs; /* Indicates reference count for context map */
++	/* Map in use for dma handle */
++	unsigned int dma_handle_refs;
+ };
+ 
+ enum fastrpc_perfkeys {
+@@ -729,7 +731,8 @@ static int fastrpc_mmap_remove(struct fastrpc_file *fl, uintptr_t va,
+ 	}
+ 	hlist_for_each_entry_safe(map, n, &fl->maps, hn) {
+ 		/* Remove if only one reference map and no context map */
+-		if (map->refs == 1 && !map->ctx_refs && map->raddr == va &&
++		if (map->refs == 1 && !map->ctx_refs && !map->dma_handle_refs &&
++			map->raddr == va &&
+ 			map->raddr + map->len == va + len &&
+ 			/* Remove map if not used in process initialization*/
+ 			!map->is_filemap) {
+@@ -775,15 +778,21 @@ static void fastrpc_mmap_free(struct fastrpc_mmap *map, uint32_t flags)
+ 	if (map->flags == ADSP_MMAP_HEAP_ADDR ||
+ 				map->flags == ADSP_MMAP_REMOTE_HEAP_ADDR) {
+ 		spin_lock(&me->hlock);
+-		map->refs--;
+-		if (!map->refs && !map->ctx_refs)
++		if (map->refs)
++			map->refs--;
++		if (!map->refs)
+ 			hlist_del_init(&map->hn);
+ 		spin_unlock(&me->hlock);
+ 		if (map->refs > 0)
+ 			return;
+ 	} else {
+-		map->refs--;
+-		if (!map->refs && !map->ctx_refs)
++		if (map->refs)
++			map->refs--;
++		/* flags is passed as 1 during fastrpc_file_free
++		 * (ie process exit), so that maps will be cleared
++		 * even though references are present.
++		 */
++		if (!map->refs && !map->ctx_refs && !map->dma_handle_refs)
+ 			hlist_del_init(&map->hn);
+ 		if (map->refs > 0 && !flags)
+ 			return;
+@@ -880,6 +889,7 @@ static int fastrpc_mmap_create(struct fastrpc_file *fl, int fd,
+ 	map->attr = attr;
+ 	map->is_filemap = false;
+ 	map->ctx_refs = 0;
++	map->dma_handle_refs = 0;
+ 	if (mflags == ADSP_MMAP_HEAP_ADDR ||
+ 				mflags == ADSP_MMAP_REMOTE_HEAP_ADDR) {
+ 		unsigned long dma_attrs = DMA_ATTR_SKIP_ZEROING |
+@@ -1520,7 +1530,7 @@ static int get_args(uint32_t kernel, struct smq_invoke_ctx *ctx)
+ 	int handles, bufs = inbufs + outbufs;
+ 	uintptr_t args;
+ 	size_t rlen = 0, copylen = 0, metalen = 0, lrpralen = 0;
+-	int i, oix;
++	int i, oix, j;
+ 	int err = 0;
+ 	int mflags = 0;
+ 	uint64_t *fdlist;
+@@ -1566,8 +1576,15 @@ static int get_args(uint32_t kernel, struct smq_invoke_ctx *ctx)
+ 		VERIFY(err, !fastrpc_mmap_create(ctx->fl, ctx->fds[i],
+ 			FASTRPC_ATTR_NOVA, 0, 0, dmaflags, &ctx->maps[i]));
+ 		if (!err && ctx->maps[i])
+-			ctx->maps[i]->ctx_refs++;
++			ctx->maps[i]->dma_handle_refs++;
+ 		if (err) {
++			for (j = bufs; j < i; j++) {
++				if (ctx->maps[j] &&
++				    ctx->maps[j]->dma_handle_refs) {
++					ctx->maps[j]->dma_handle_refs--;
++					fastrpc_mmap_free(ctx->maps[j], 0);
++				}
++			}
+ 			mutex_unlock(&ctx->fl->fl_map_mutex);
+ 			goto bail;
+ 		}
+@@ -1829,9 +1846,10 @@ static int put_args(uint32_t kernel, struct smq_invoke_ctx *ctx,
+ 				break;
+ 			if (!fastrpc_mmap_find(ctx->fl, (int)fdlist[i], 0, 0,
+ 						0, 0, &mmap)) {
+-				if (mmap && mmap->ctx_refs)
+-					mmap->ctx_refs--;
+-				fastrpc_mmap_free(mmap, 0);
++				if (mmap && mmap->dma_handle_refs) {
++					mmap->dma_handle_refs = 0;
++					fastrpc_mmap_free(mmap, 0);
++				}
+ 			}
+ 		}
+ 	}
+diff --git a/drivers/soc/qcom/memshare/msm_memshare.c b/drivers/soc/qcom/memshare/msm_memshare.c
+index d64aca15a..9388a9fce 100644
+--- a/drivers/soc/qcom/memshare/msm_memshare.c
++++ b/drivers/soc/qcom/memshare/msm_memshare.c
+@@ -1032,8 +1032,8 @@ static int memshare_child_probe(struct platform_device *pdev)
+ 			pr_err("memshare: %s, Unable to allocate memory for guaranteed clients, rc: %d\n",
+ 							__func__, rc);
+ 			return rc;
+-			memblock[num_clients].size = size;
+ 		}
++		memblock[num_clients].size = size;
+ 		memblock[num_clients].allotted = 1;
+ 		shared_hyp_mapping(num_clients);
+ 	}
+diff --git a/drivers/staging/qca-wifi-host-cmn/umac/scan/dispatcher/src/wlan_scan_utils_api.c b/drivers/staging/qca-wifi-host-cmn/umac/scan/dispatcher/src/wlan_scan_utils_api.c
+index c78a4d0a7..2692dcfb1 100644
+--- a/drivers/staging/qca-wifi-host-cmn/umac/scan/dispatcher/src/wlan_scan_utils_api.c
++++ b/drivers/staging/qca-wifi-host-cmn/umac/scan/dispatcher/src/wlan_scan_utils_api.c
+@@ -737,6 +737,9 @@ static void util_scan_update_esp_data(struct wlan_esp_ie *esp_information,
+ 	esp_ie = (struct wlan_esp_ie *)
+ 		util_scan_entry_esp_info(scan_entry);
+ 
++	if (esp_ie->esp_len == 0)
++		return;
++
+ 	total_elements  = esp_ie->esp_len - 1;
+ 	data = (uint8_t *)esp_ie + 3;
+ 	do_div(total_elements, ESP_INFORMATION_LIST_LENGTH);
+diff --git a/net/decnet/dn_route.c b/net/decnet/dn_route.c
+index 403593bd2..09e730e45 100644
+--- a/net/decnet/dn_route.c
++++ b/net/decnet/dn_route.c
+@@ -115,7 +115,7 @@ static unsigned int dn_dst_default_advmss(const struct dst_entry *dst);
+ static unsigned int dn_dst_mtu(const struct dst_entry *dst);
+ static void dn_dst_destroy(struct dst_entry *);
+ static void dn_dst_ifdown(struct dst_entry *, struct net_device *dev, int how);
+-static struct dst_entry *dn_dst_negative_advice(struct dst_entry *);
++static void dn_dst_negative_advice(struct sock *sk, struct dst_entry *dst);
+ static void dn_dst_link_failure(struct sk_buff *);
+ static void dn_dst_update_pmtu(struct dst_entry *dst, struct sock *sk,
+ 			       struct sk_buff *skb , u32 mtu);
+@@ -303,10 +303,9 @@ static struct dst_entry *dn_dst_check(struct dst_entry *dst, __u32 cookie)
+ 	return NULL;
+ }
+ 
+-static struct dst_entry *dn_dst_negative_advice(struct dst_entry *dst)
++static void dn_dst_negative_advice(struct sock *sk, struct dst_entry *dst)
+ {
+-	dst_release(dst);
+-	return NULL;
++	sk_dst_reset(sk);
+ }
+ 
+ static void dn_dst_link_failure(struct sk_buff *skb)
+diff --git a/techpack/audio/asoc/msm-pcm-host-voice-v2.c b/techpack/audio/asoc/msm-pcm-host-voice-v2.c
+index 988dbc5a7..4daac2490 100644
+--- a/techpack/audio/asoc/msm-pcm-host-voice-v2.c
++++ b/techpack/audio/asoc/msm-pcm-host-voice-v2.c
+@@ -678,6 +678,8 @@ static void hpcm_copy_playback_data_from_queue(struct dai_data *dai_data,
+ 		if (*len > HPCM_MAX_VOC_PKT_SIZE) {
+ 			pr_err("%s: Playback data len %d overflow\n",
+ 					__func__, *len);
++			list_add_tail(&buf_node->list, &dai_data->free_queue);
++			spin_unlock_irqrestore(&dai_data->dsp_lock, dsp_flags);
+ 			return;
+ 		}
+ 		memcpy((u8 *)dai_data->vocpcm_ion_buffer.kvaddr,
+diff --git a/techpack/audio/dsp/q6voice.c b/techpack/audio/dsp/q6voice.c
+index 99273e52d..d6f3790a4 100644
+--- a/techpack/audio/dsp/q6voice.c
++++ b/techpack/audio/dsp/q6voice.c
+@@ -7497,14 +7497,17 @@ static int32_t qdsp_cvs_callback(struct apr_client_data *data, void *priv)
+ 			VSS_ISTREAM_EVT_OOB_NOTIFY_ENC_BUFFER_CONSUMED;
+ 
+ 		cvs_voc_pkt = v->shmem_info.sh_buf.buf[1].data;
+-
+-		if (__builtin_add_overflow(cvs_voc_pkt[2],
+-				3 * sizeof(uint32_t), &tot_buf_sz)) {
+-			pr_err("%s: integer overflow detected\n", __func__);
+-			return -EINVAL;
+-		}
+-
+ 		if (cvs_voc_pkt != NULL &&  common.mvs_info.ul_cb != NULL) {
++			if (v->shmem_info.sh_buf.buf[1].size <
++			    3 * sizeof(uint32_t)) {
++				pr_err("%s: invalid voc pkt size\n", __func__);
++				return -EINVAL;
++			}
++			if (__builtin_add_overflow(cvs_voc_pkt[2],
++					3 * sizeof(uint32_t), &tot_buf_sz)) {
++				pr_err("%s: integer overflow detected\n", __func__);
++				return -EINVAL;
++			}
+ 			if (v->shmem_info.sh_buf.buf[1].size < tot_buf_sz) {
+ 				pr_err("%s: invalid voc pkt size\n", __func__);
+ 				return -EINVAL;
