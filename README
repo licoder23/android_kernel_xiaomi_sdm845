@@ -1,4 +1,5 @@
 # EndoKernel
+[![Build Kernel](https://github.com/licoder23/android_kernel_xiaomi_sdm845/actions/workflows/build.yml/badge.svg?branch=cve_temp)](https://github.com/licoder23/android_kernel_xiaomi_sdm845/actions/workflows/build.yml)
 - Lineage Os 22 kernel fork for daily usage
 What we do:
 - NoMount
