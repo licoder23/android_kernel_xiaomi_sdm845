@@ -84,6 +84,7 @@ jobs:
         with:
           path: ~/clang
           key: clang-r547379
+
       - name: Cache ccache
         uses: actions/cache@v4
         with:
@@ -111,10 +112,7 @@ jobs:
           curl -fLSs --retry 3 \
             "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash
 
-          if [ "${{ inputs.susfs_mode }}" = "v2.4.0" ]; then
-            git -C KernelSU fetch --unshallow || true
-            git -C KernelSU checkout 6a9851e0
-          elif [ "${{ inputs.susfs_mode }}" = "v2.3.0" ]; then
+          if [ "${{ inputs.susfs_mode }}" = "v2.3.0" ]; then
             git -C KernelSU fetch --unshallow || true
             git -C KernelSU checkout d5e9e02
           fi
@@ -161,6 +159,7 @@ jobs:
           if [ "${{ inputs.enable_nomount }}" = "true" ]; then
             echo "CONFIG_NOMOUNT=y" >> "$CFG"
           fi
+
       - name: Verify
         run: |
           if [ ! -d "KernelSU" ]; then
@@ -186,7 +185,7 @@ jobs:
       - name: Add SuSFS
         if: inputs.susfs_mode != 'off'
         run: |
-          for f in kernel/reboot.c fs/exec.c fs/open.c fs/stat.c; do
+          for f in kernel/reboot.c fs/exec.c fs/open.c fs/stat.c fs/proc/task_mmu.c; do
             curl -fLSs --retry 3 "https://raw.githubusercontent.com/LineageOS/android_kernel_xiaomi_sdm845/lineage-22.2/$f" -o "$f"
           done
 
@@ -199,9 +198,139 @@ jobs:
               exit 1
             fi
             rm -f fs/proc/task_mmu.c.rej fs/stat.c.rej fs/proc/task_mmu.c.orig fs/stat.c.orig
+
+            python3 - <<'EOF'
+          import re
+          from pathlib import Path
+
+          # --- 1. fs/stat.c (vfs_getattr_nosec) ---
+          p = Path("fs/stat.c")
+          s = p.read_text()
+          m = re.search(r'(int\s+vfs_getattr_nosec\s*\([^)]*\)\s*\{)(.*?)(\n\})', s, re.S)
+          assert m, "not found function vfs_getattr_nosec в fs/stat.c"
+          head, body, tail = m.groups()
+
+          if "sus_result_mask" not in body:
+              body, n = re.subn(
+                  r'(^[ \t]*struct\s+inode\s+\*inode\s*=\s*d_backing_inode\(path->dentry\);[^\n]*\n)',
+                  lambda x: x.group(1) + (
+                      "#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\n"
+                      "\tu32 sus_result_mask = 0;\n"
+                      "#endif // #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\n"
+                  ),
+                  body, count=1, flags=re.M
+              )
+              assert n == 1, "fs/stat.c: not found string d_backing_inode(path->dentry)"
+
+              check_blk = (
+                  "#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\n"
+                  "\tif (susfs_is_current_app_uid()) {\n"
+                  "\t\tbool is_fuse = false;\n"
+                  "\t\tif (susfs_is_inode_sus_kstat(inode, &is_fuse)) {\n"
+                  "\t\t\tsus_result_mask = is_fuse ? STATX_SUS_KSTAT_FUSE : STATX_SUS_KSTAT;\n"
+                  "\t\t}\n"
+                  "\t}\n"
+                  "#endif // #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\n"
+              )
+
+              def repl_getattr(match):
+                  if_line, ret_stmt, args = match.group(1), match.group(2), match.group(3)
+                  return (
+                      check_blk +
+                      if_line +
+                      "#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\n"
+                      "\t{\n"
+                      f"\t\tint err = inode->i_op->getattr({args});\n"
+                      "\t\tif (!err && sus_result_mask)\n"
+                      "\t\t\tsusfs_sus_kstat_spoof_generic_fillattr(inode, stat, sus_result_mask);\n"
+                      "\t\treturn err;\n"
+                      "\t}\n"
+                      "#else\n"
+                      f"{ret_stmt}\n"
+                      "#endif // #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT"
+                  )
+
+              body, n = re.subn(
+                  r'(^[ \t]*if\s*\(inode->i_op->getattr\)\s*\n)([ \t]*return\s+inode->i_op->getattr\(([^;]+)\);)',
+                  repl_getattr, body, count=1, flags=re.M
+              )
+              assert n == 1, "fs/stat.c: not found block if (inode->i_op->getattr) return ..."
+
+              body, n = re.subn(
+                  r'(^[ \t]*generic_fillattr\(inode,\s*stat\);[^\n]*\n)',
+                  lambda x: x.group(1) + (
+                      "#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\n"
+                      "\tif (sus_result_mask)\n"
+                      "\t\tsusfs_sus_kstat_spoof_generic_fillattr(inode, stat, sus_result_mask);\n"
+                      "#endif // #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\n"
+                  ),
+                  body, count=1, flags=re.M
+              )
+              assert n == 1, "fs/stat.c: not found call generic_fillattr(inode, stat);"
+
+              s = s[:m.start()] + head + body + tail + s[m.end():]
+              p.write_text(s)
+              print("Patched fs/stat.c OK")
+
+          # --- 2. fs/proc/task_mmu.c (show_map_vma) ---
+          p = Path("fs/proc/task_mmu.c")
+          s = p.read_text()
+          m = re.search(r'(show_map_vma\s*\([^)]*\)\s*\{)(.*?)(\n\})', s, re.S)
+          assert m, "not found function show_map_vma в fs/proc/task_mmu.c"
+          head, body, tail = m.groups()
+
+          if "susfs_open_redirect_spoof_show_map_vma_srcu" not in body:
+              blk2 = (
+                  "#ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\n"
+                  "\t\tsusfs_sus_kstat_spoof_show_map_vma(inode, &dev, &ino);\n"
+                  "#endif // #ifdef CONFIG_KSU_SUSFS_SUS_KSTAT\n"
+              )
+              body, n = re.subn(
+                  r'(^[ \t]*ino\s*=\s*inode->i_ino;\s*\n[ \t]*pgoff\s*=\s*\(\(loff_t\)vma->vm_pgoff\)\s*<<\s*PAGE_SHIFT;[^\n]*\n)',
+                  lambda x: x.group(1) + blk2,
+                  body, count=1, flags=re.M
+              )
+              assert n == 1, "fs/proc/task_mmu.c: not found string ino = ...; pgoff = ..."
+
+              blk1 = (
+                  "#ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT\n"
+                  "\t\tif (SUSFS_IS_INODE_OPEN_REDIRECT(inode)) {\n"
+                  "\t\t\tchar *spoofed_redirected_name = NULL;\n"
+                  "\t\t\tint srcu_idx = srcu_read_lock(&susfs_srcu_open_redirect);\n"
+                  "\t\t\tint ret = susfs_open_redirect_spoof_show_map_vma_srcu(inode, &ino, &dev, &spoofed_redirected_name);\n"
+                  "\t\t\tif (!ret) {\n"
+                  "\t\t\t\tpgoff = ((loff_t)vma->vm_pgoff) << PAGE_SHIFT;\n"
+                  "\t\t\t\tstart = vma->vm_start;\n"
+                  "\t\t\t\tend = vma->vm_end;\n"
+                  "\t\t\t\tshow_vma_header_prefix(m, start, end, flags, pgoff, dev, ino);\n"
+                  "\t\t\t\tseq_pad(m, ' ');\n"
+                  "\t\t\t\tif (spoofed_redirected_name)\n"
+                  "\t\t\t\t\tseq_puts(m, spoofed_redirected_name);\n"
+                  "\t\t\t\tseq_putc(m, '\\n');\n"
+                  "\t\t\t\tsrcu_read_unlock(&susfs_srcu_open_redirect, srcu_idx);\n"
+                  "\t\t\t\treturn;\n"
+                  "\t\t\t}\n"
+                  "\t\t\tsrcu_read_unlock(&susfs_srcu_open_redirect, srcu_idx);\n"
+                  "\t\t}\n"
+                  "#endif // #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT\n"
+                  "#ifdef CONFIG_KSU_SUSFS_SUS_MAP\n"
+                  "\t\tif (SUSFS_IS_INODE_SUS_MAP(inode))\n"
+                  "\t\t\treturn;\n"
+                  "#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MAP\n"
+              )
+              body, n = re.subn(
+                  r'(^[ \t]*struct\s+inode\s+\*inode\s*=\s*file_inode\(vma->vm_file\);[^\n]*\n)',
+                  lambda x: x.group(1) + blk1,
+                  body, count=1, flags=re.M
+              )
+              assert n == 1, "fs/proc/task_mmu.c: not found string file_inode(vma->vm_file)"
+
+              s = s[:m.start()] + head + body + tail + s[m.end():]
+              p.write_text(s)
+              print("Patched fs/proc/task_mmu.c OK")
+          EOF
+
             curl -fLSs --retry 3 "https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/refs/heads/mainline/Patches/susfs_inline_hook_patches.sh" | bash
-            curl -fLSs --retry 3 "https://raw.githubusercontent.com/Coconutat/android_kernel_xiaomi_sdm845_lineageos_Exp/93a9011a6a3700d1533e6769aa2586f69e9af13e/fs/proc/task_mmu.c" -o fs/proc/task_mmu.c
-            curl -fLSs --retry 3 "https://raw.githubusercontent.com/Coconutat/android_kernel_xiaomi_sdm845_lineageos_Exp/93a9011a6a3700d1533e6769aa2586f69e9af13e/fs/stat.c" -o fs/stat.c
           else
             git clone --depth=1 -b kernel-4.9-v2 https://github.com/wxx9248/susfs4ksu.git susfs4ksu
             cp susfs4ksu/kernel_patches/fs/susfs.c fs/
@@ -209,11 +338,11 @@ jobs:
             cp susfs4ksu/kernel_patches/include/linux/susfs_def.h include/linux/
             patch -p1 < susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.9.patch
           fi
+
       - name: Add NoMount
         if: inputs.enable_nomount
         run: |
-          curl -fLSs --retry 3 "https://raw.githubusercontent.com/maxsteeel/nomount/refs/heads/master/kernel/setup.sh" | bash -
-
+           curl -fLSs --retry 3 "https://raw.githubusercontent.com/maxsteeel/nomount/refs/heads/dev/kernel/setup.sh" | bash -s dev
       - name: Build
         run: |
           sed -i 's/-Wdeclaration-after-statement/-Wno-declaration-after-statement/g' Makefile
@@ -271,3 +400,11 @@ jobs:
           files: |
             Dipper-Kernel-*.zip
             config-dipper.txt
+
+      - name: Upload patch rejects
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Patch-Rejects-${{ github.run_number }}
+          path: '**/*.rej'
+          if-no-files-found: ignore
